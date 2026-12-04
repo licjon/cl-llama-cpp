@@ -1,7 +1,7 @@
 # llama.cpp Upstream Digest
 
 Pin at last update: 4988f6e866057afd130c1515ecef0c9bab9a15f8
-Last covered upstream commit: 8e23278c7c36f4429fb237467d50e2935a91e655
+Last covered upstream commit: 8b8de44c287ae2390adbb7a6d7e251f514602c43
 
 ---
 
@@ -1327,3 +1327,87 @@ No new public API functions were added to `include/llama.h`, `include/ggml.h`, o
 - Convert: BertForSequenceClassification pooler preservation (#33122); Inkling-2 LoRA tensor name mapping (#33055); qwen3-omni fix (#32941); Inkling 2 ignore_merges (#32799).
 - Quantize: MSVC const fix (#32902); locale include fix (#33105).
 - Misc: removed unused llm_tensor enums (#33179); YaRN hparams loading moved to base class (#33032); reasoning_effort=none passthrough (#32763); token-aware chat parsing (#29307); lazy grammar trigger on bare JSON tool calls (#32497); SIGMOID backward pass (#32126); TANH backward pass (#32136).
+
+---
+
+## 2026-12-04 — 174 commits since last digest
+
+### New Features
+
+- **Qwen4 architecture** (#33626): Full support for Alibaba's next-generation Qwen4 model family, including conversion, GGUF constants, arch enum, and model graph. A major new architecture addition.
+- **Clef-Omni model** (#33354): Cloudflare's multimodal model supporting text, vision, and audio input, with a decision model API for media routing. Includes a dedicated chat template, vision pixel limits, and audio rejection for video media.
+- **Amazon Ergo model** (#33485): Support for the Amazon FMR/Ergo architecture, with proper tensor mapping and conversion.
+- **Apertus v1.5 text support** (#32880): Swiss AI's Apertus v1.5 model — text inference, chat template with tool-call parsing, and vocabulary validation. Multimodal support deferred to a separate PR.
+- **Olala chat parser** (#33514): New chat template parser for the Olala model family, parsing analysis/final/tools channels and supporting XML tool calls with JSON arguments.
+- **Internal ops framework** (#33000, #33600): A new mechanism for backend-specific operations that have no public ggml API function. An "internal op" is a custom op with a string identifier, implemented per-backend. The CPU and CUDA backends gained support, with `ggml_internal_saxpy` as the first internal op. This enables backend-specific kernel fusion and optimization patterns without polluting the public API.
+- **Metal bf16 K/V flash attention** (#33608): BF16 key/value cache is now fully supported in Metal flash attention — the accumulator runs in bfloat, kv_rows gathering preserves the BF16 type instead of converting to F16, and vec kernels read bfloat directly from shared memory. Includes per-device tuned bf16 FA-vec variants.
+- **Vulkan SSM_SCAN coopmat2 and prefill** (#32916): Major Vulkan optimization for Mamba-2 recurrent models — a prefill shader processes multiple rows at a time with shared-memory staging and vec4 loads, and a coopmat2 shader implements chunked matrix-form SSM scan. Includes log1p precision fix for softplus.
+- **Vulkan flash attention kv_rows** (#33172): Vulkan flash attention can now read K/V through indexed rows, improving efficiency for unified KV caches and sequence management. Supports Xe, CM2, and standard shader paths.
+- **Vulkan fp8 and scaled matmul** (#29791): Full FP8 (E4M3/E5M2) support for Vulkan, including fp8 copy pipelines, dequantization, get_rows, and scaled matrix multiplication with strided scale-view handling.
+- **RPC SUPPORTS_OP command** (#32532): The RPC backend can now query remote devices for per-op support before scheduling graph splits, preventing ops from being routed to backends that cannot execute them. Answers are cached per device layout. Also adds `ggml_backend_dev_graph_preprocess` for batching the query in one round trip.
+- **Server background tasks** (#33391): The built-in shell tool can now run commands in the background with task lifecycle management. Commands that exceed a timeout detach automatically, and a REST API (`/tools/tasks/*`) enables monitoring and stopping tasks. The UI surfaces background tasks under the chat form (#33211).
+- **OpenVINO 2026.5 update** (#33505, #33652): Major OpenVINO backend update — adds Qwen3.5 and Gemma4 vision support, NPU MoE for Qwen3.6-35B-A3B, recurrent graph replay translation, Q2_0 quantization, MoE weight scale handling for Gemma 4 Q4_0, host-based RoPE for long NPU contexts, and 4D KV cache by default. Upgraded to Ubuntu 26.04 CI.
+- **Decision model API refactor** (#33305): Internal refactoring of the decision model API, dropping `ggml_prec_set` and cleaning up the precision query interface.
+- **Drama 3 streaming audio** (#33512): The first streaming audio frame for Drama 3 models is now emitted immediately, reducing latency for real-time audio generation.
+- **llama.cpp version 1.1.1** (#33672); **ggml version 1.2.0** (ggml/1714).
+
+### Bug Fixes
+
+- **RPC stale alloc_size cache** (#33611): The RPC client's allocation-size cache omitted source tensor layouts from its key, so a size cached for a small source tensor could be reused for a larger one, overrunning the server-side compute buffer. The cache key now includes the full layout of the tensor and all its sources.
+- **ggml view init skipped after buffer split** (#25584): When allocation was split on buffer type `max_size`, a view-only tail with size 0 was left out of the allocation plan, leaving persistent views (such as KV cache `k_stream`/`v_stream`) without `ggml_backend_view_init`. Could cause silent data corruption.
+- **CUDA k_get_rows grid-stride loop** (#33140): The loop step was half what it should be (skipping the ×2 per-iteration element count), causing redundant iterations and overlapping writes when `ne00 > 256`.
+- **CUDA FA vec reads before dependency wait with PDL** (#33384): `__restrict__` pointers let the compiler hoist Q loads above `ggml_cuda_pdl_sync()`, reading data before the producing kernel finished. Manifested as a Gemma-4 MTP draft acceptance drop on GB10 with F8 KV cache.
+- **CUDA non-contiguous XIELU/LEAKY_RELU** (#33383): `supports_op` accepted strided views but the kernels asserted contiguous input, aborting the process instead of falling back to another backend.
+- **CUDA unary_op_kernel_strided dst strides** (#33322): The strided unary kernel indexed `dst` without using its byte strides, so inplace unary ops on strided views overwrote padding bytes.
+- **Metal MUL_MAT weight scale on skipped MoE slots** (#33430): A per-tensor weight scale was applied to zeroed slots of skipped experts, turning `0 × +inf` into NaN and corrupting expert routing results.
+- **Vulkan large ROLL shifts** (#32876): Large shift values in the ROLL operation produced incorrect results.
+- **Grammar builder crash on invalid minItems/maxItems** (#29462/#29497): When `minItems > maxItems`, unsigned subtraction underflowed, allocating quintillions of grammar rules and crashing with OOM. The JSON schema builder now caps `max_items = min_items` and the grammar parser rejects out-of-order bounds.
+- **llama_decode: error instead of abort on oversized batch** (#30523): Submitting a batch larger than `n_batch` triggered `GGML_ASSERT` and aborted the process. Now returns -1 with an error message, as the API documents. Particularly important for applications embedding llama.cpp where an audio/image prompt could exceed the batch size.
+- **KV cache: SWA cells shared by sequences** (#32309): In a unified KV cache, cells shared between sequences (from `llama_memory_seq_cp`) were never recycled by `find_slot`, which only considered single-owner cells. The SWA cache ran out of slots once the shared prefix grew past padding. Now reuses shared cells once masked for all owning sequences.
+- **Server CORS origin list** (#33602): With multiple origins in `--cors-origins`, `Access-Control-Allow-Origin` sent the whole comma-separated list (which browsers reject). Now sends back only the matching origin with `Vary: Origin`.
+- **Unicode \\p{Lu} and \\p{Ll}** (#33403): The uppercase and lowercase Unicode character class matchers were incorrect.
+- **gguf-py alignment padding amplification** (#33378): A crafted GGUF with a large declared alignment and many aliased tensors could force `gguf-new-metadata` to write gigabytes of zero padding from a few-kilobyte input (CWE-400). The reader now rejects implausible alignments, and `write_padding` streams zeros in bounded chunks instead of materializing the full gap.
+- **GPT-2 and StableLM conversion** (#33677): Conversion broke after the generator migration.
+- **GPT-OSS silent expert weight corruption** (#32546): Expert weights were silently corrupted during GGUF conversion.
+- **Clef-Flash model loading crash on ARM** (#32962): ARM CPUs crashed during model loading.
+- **Hexagon F8_E4M3 INF scale** (#33497): INF values in FP8 scales were mishandled in the matmul epilogue.
+- **Hexagon ET multi-line L2 flush** (#33313): `FlushVA` encodes `numlines - 1` in 4 bits (max 16 lines), so a 32-line flush silently dropped lines 16–31. Additionally, L2-SCP counter polling raced between kernel launches; replaced with FCC 0 semaphores (+5.6% throughput).
+- **Jinja template fixes**: Python modulo semantics (#33336), functions made truthy with no attributes (#33419), string iteration in for loops (#33433), `replace` filter with `count=0` (#33319), negative string indexing (#33370), Unicode whitespace and multi-byte chars in strip/trim (#33461).
+- **Qwen3-ASR transcription context placement** (#33075/#33135): Fixed incorrect placement of transcription context.
+- **Misplaced layernorm_rms_eps metadata** (#33693): Workaround for models with metadata in the wrong location.
+
+### Capability Gaps
+
+All previously identified breaking API changes (from the 2026-08-15 through 2026-11-27 digests) remain unresolved in `src/bindings.lisp`:
+
+- **`llama_sampler_init_penalties`** still uses the old 4-argument signature (upstream now requires `n_vocab` as the first argument).
+- **`llama_sampler_init_dry`** still passes `n_ctx_train` (upstream removed it).
+- **`llama_model_params` struct** still has `use_mmap`/`use_direct_io`/`use_mlock` bools (upstream replaced them with `load_mode` enum, then added `lazy_mode` enum — two fields behind).
+- **`llama_context_params` struct** is missing the `n_outputs_max_per_seq` field.
+- **`llama_model_quantize_params` struct** is missing `max_buf_size` and the nine new fields from #15550 (`activations`, `statistics`, `stats_schema`, `target_bpw`, `target_size`, `state_file`, `target_exclude`, `abort_callback`, `abort_callback_data`). The bindings don't expose quantization at all.
+- **`llama_version()`**, **`llama_ftype_name()`**, **`llama_model_ftype()`**, **`llama_load_mode_name()`/`llama_load_mode_from_str()`**, **`llama_model_n_layer_nextn()`**, **`llama_vocab_get_suppress_tokens()`**, **`llama_sampler_copy()`** — all still unbound.
+- **`llama_load_mode`**, **`llama_lazy_mode`** enums and **`LLAMA_FTYPE_MOSTLY_Q2_0`** — still not defined.
+
+No new `include/llama.h` API surface changes were introduced in this batch of 174 commits. The `llama_decode` behavior change (#30523 — returning -1 instead of aborting on oversized batches) is an improvement that doesn't alter the function signature; the existing `:int` binding return type already accommodates the -1 return value.
+
+### Other / Internal
+
+- **Build**: llama.cpp bumped to 1.1.1; ggml bumped to 1.2.0; stb-image updated to 2.34 (#33337); cpp-httplib updated to 0.68.0 (#33259) then 0.69.0 (#33310); MSVC `PDB_NAME` collision fix for llama-app (#33156); static MSVC consts for tests (#33587).
+- **CI**: HRX self-hosted runners added (#33489); RPC tests added to models-check workflow (#33452); Metal fusion baseline updated for apertus (#33453); OpenVINO CI moved to PTL runner with Ubuntu 26.04; mistral-large4 rope test flakiness fixed (#33519).
+- **CUDA**: Few-row MMQ for NVFP4 (#32610) with 8-bit src1 by default; vectorized Inkling 2 `depth_mix` with float4 (#33507); short conv fusion with in-place state cells (#33504); K/V read through kv_rows in vec FA kernel (#32520); MMA FA for maskless attention on RDNA (#32930) with ALiBi slope fix; grid-stride k_get_rows fix (#33140); batch contiguous concat slices (#33463); flat 1D concat for small-ne0 (#33389); MMVQ nwarps tuned for Pascal DP4A (#25479); `__restrict__` PDL fix (#33384); non-contiguous XIELU/LEAKY_RELU rejection (#33383); f16 conversion optimized for kv_rows (#33427); graph nodes budgeted for KV cache rotation (#33382); dp4a MMQ compiler hint for CUDA 13 (#33064).
+- **Metal**: bf16 K/V FA with vec kernels, per-type kv_rows gathering, and partial-chunk fixes (#33608); MoE weight scale kept off skipped slots (#33430); quantized FA kernels removed for non-32-multiple head sizes (#33534); apertus added to fusion baseline (#33453); Neural Accelerator detection without hardcoded chips (#33272); pipeline cache lookup avoided on reuse (#32977); Taylor series for ELU/EXPM1/XIELU (#33226); ADD chain fusion independent of batch size (#33217); one-thread-per-row soft_max/sum_rows for short rows (#33189).
+- **Vulkan**: SSM_SCAN coopmat2 and prefill shaders (#32916); kv_rows FA support (#33172); fp8 and scaled matmul (#29791); K-quant dequant hoisted in MMVQ (#31022); topk_moe bias handling with log1p (#32957); POOL1D subgroup shader (#33221); split-K for GQA batches (#32097); IQ grid tables from storage buffer (#32915); cm1 int8 MMQ accumulate folding (#32528); one-thread-per-row soft_max/sum_rows (#33197); large ROLL shift fix (#32876); CONV_2D/3D performance (#32629); DSV4 indexer memory reduction (#33495); FA flip tuned for RDNA3/4 large ubatch (#33683); ELU Taylor series (#33226); verify tokens and GQA heads folded into one FA row tile (#30190).
+- **SYCL**: GDN replay support (#32944) with pinned memory staging; K-type validation extended to V-types for FA (#32703); batched f16 mul_mat broadcast fix (#33214); f32-to-f8_e4m3 conversion without frexpf (#33035).
+- **OpenCL (Adreno)**: Split backend implementation by operation (#29354); scaled MM support (#33240); log and non-contiguous scale (#33237); build fix (#33691).
+- **Hexagon**: Fused GLU and W8A8 matmul optimization (#33581); CONV_2D/3D Cin chunking and cost-based tile solver (#32989); conv2d_dw kernels split to separate file (#32982) with 5x5 performance improvement (#32979); F8_E4M3 INF scale fix (#33497); ET multi-line L2 flush and FCC 0 semaphore fix (#33313); IQ2_XSS grid gather optimization (#33407); online FWHT-32 and quant scales (#33347); vectorized RoPE with NEOX and inplace on RVV extension (#28628 carry).
+- **CPU**: SVE q6_K 8x8 GEMV implementation (#29256) for ARM; s390x optimized kernels (#33260); Mamba-2 SSM scan vectorized on RVV (#32448); BF16 inputs rejected for ops without BF16 kernel (CPU, CUDA) (#33190).
+- **WebGPU**: GDN replay split into separate pipeline (#33289); mat-vec workgroup size by row length (#33308); mul_mat_scale expert slot -1 skip (#33515); CONV_TRANSPOSE_1D support (#32719); flash_attn prefill speedup (#33192); MUL_MAT weight scale applied (#33266).
+- **HIP/ROCm**: DDP path for sum reduction (#32215); few-row MMQ with WMMA for RDNA3.5 (#32224); bf16 MFMA type fix for LLVM 23 carry; dp4a MMQ fix for CUDA 13 (#33064); UMA memory fix carry.
+- **RPC**: SUPPORTS_OP command with caching (#32532); stale alloc_size fix (#33611); graph_preprocess for batch queries.
+- **Server**: Background shell tasks with task management API (#33391); UI background task panel (#33211); named tool_choice in qwen3-coder (#33701); media marking via jinja bitmask (#33555); CORS origin list fix (#33602); `repetition_penalty` alias (#33439); signal handler made async-signal-safe (#33481); unblock response readers on termination (#33404); avoid re-verifying tokens on checkpoint replay at temp 0 (#33373); legacy mmproj_model event removed (#33676); small-test fixture for 95M multimodal server (#28815); `--json-schema` passthrough to chat parsing (#31862); Anthropic `/v1/messages` timings (#30244); KV arg parser shared with llama-bench (#32831).
+- **Server UI**: Major settings overhaul — essentials-first with Advanced section (#32929); conversation archive (#33328); typed route navigation (#33539); image slideshow (#33622); background tasks under chat form (#33211); CORS credentialless for MCP server icons (#33598); PWA single history entry (#33535); stream reconnection with retry (#33615); code block auto-close (#33364); secondary badge lightened (#33599); conversation tab close with Cmd+W (#33152); inline SVG scaling (#33182); lint memory reduction (#33619); MCP server names in /tools (#33598).
+- **Converters**: DeepSeek-V4 FP8 block scale recognition (#33510); GPT-2 and StableLM fix (#33677); GPT-OSS expert weight corruption fix (#32546); FP8 source scale warning (#33312); Qwen3-ASR fix (#33075/#33135).
+- **Jinja**: Bitmask input marking (#33553); Python modulo semantics (#33336); functions truthy (#33419); string iteration (#33433); replace with count=0 (#33319); negative indexing (#33370); Unicode whitespace (#33461).
+- **Models**: Explicit inplace ops avoided (#33721); control vectors for hy_v4/hy_v4_flash (#33644); Laguna/AFMoE last-layer crop optimization (#33557); LFM3 Hadamard-folded weights (#33387); PLE conv graph simplification for qwen4exp (#33380); Inkling 2 tau expansion (#33186); MiniCPM5 MoE (#32644); Sentence Transformers dense output for BERT (#33280); YaRN attn_factor getter (#33314); K2 Horizon tool call during thought (#32993); gemma4 12B size label fix (#33275).
+- **ggml**: View init after buft max_size split fix (#25584); mul_mat scale arguments renamed (#33431); FA bias API cleanup (#33178); CONCAT backward pass (#32151); gguf NUL byte rule documented and enforced (#33443, #33355); gguf-py F64/integer tensor endian conversion (#33575); gguf-py bool parsing in set-metadata (#33548); gguf-py alignment padding streaming (#33378).
+- **Other**: Unicode \p{Lu}/\p{Ll} fix (#33403); BPE tokenization speed improvement carry; Q4_K recognized in -hf default quant preference (#33686); perplexity --chunks honored with --kl-divergence (#32257); tokenization speedup (#33164); agents instruction rework (#33157); tensor-parallel single-device assignment (#32983); LOOP_CTRL fused tolerance (#33238).
