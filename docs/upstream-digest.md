@@ -1,7 +1,7 @@
 # llama.cpp Upstream Digest
 
 Pin at last update: 4988f6e866057afd130c1515ecef0c9bab9a15f8
-Last covered upstream commit: 8b8de44c287ae2390adbb7a6d7e251f514602c43
+Last covered upstream commit: 2ce91a907516f72be176f3bd9eb39a578b033060
 
 ---
 
@@ -1411,3 +1411,92 @@ No new `include/llama.h` API surface changes were introduced in this batch of 17
 - **Models**: Explicit inplace ops avoided (#33721); control vectors for hy_v4/hy_v4_flash (#33644); Laguna/AFMoE last-layer crop optimization (#33557); LFM3 Hadamard-folded weights (#33387); PLE conv graph simplification for qwen4exp (#33380); Inkling 2 tau expansion (#33186); MiniCPM5 MoE (#32644); Sentence Transformers dense output for BERT (#33280); YaRN attn_factor getter (#33314); K2 Horizon tool call during thought (#32993); gemma4 12B size label fix (#33275).
 - **ggml**: View init after buft max_size split fix (#25584); mul_mat scale arguments renamed (#33431); FA bias API cleanup (#33178); CONCAT backward pass (#32151); gguf NUL byte rule documented and enforced (#33443, #33355); gguf-py F64/integer tensor endian conversion (#33575); gguf-py bool parsing in set-metadata (#33548); gguf-py alignment padding streaming (#33378).
 - **Other**: Unicode \p{Lu}/\p{Ll} fix (#33403); BPE tokenization speed improvement carry; Q4_K recognized in -hf default quant preference (#33686); perplexity --chunks honored with --kl-divergence (#32257); tokenization speedup (#33164); agents instruction rework (#33157); tensor-parallel single-device assignment (#32983); LOOP_CTRL fused tolerance (#33238).
+
+---
+
+## 2026-12-11 — 202 commits since last digest
+
+### New Features
+
+- **Spark2.5 model support** (#34316): Adds the DSpark Spark2.5 architecture, allowing inference with Spark 2.5 models.
+- **cohere-transcribe-2.0** (#34034): Speech-to-text model support for Cohere's transcription model, expanding multimodal capabilities.
+- **Mage-VL base model** (#34077): Vision-language model support for the Mage-VL architecture (convert + model).
+- **Server service mode** (#31489): New long-running server mode controlled via a Unix domain socket (`.sock`), with endpoint control and orchestration support. Follow-up (#34328) adds respect for `--models-max` and `--models-memory-margin` limits.
+- **Server `/models/unload?wait=1`** (#34351): Synchronous model-unload endpoint that blocks until the model is fully released — useful for memory-constrained deployments.
+- **Anthropic named tool support** (#33931): Server's Anthropic-compatible endpoint now supports passing named `tool_choice`.
+- **bilge pre-tokenizer** (#34408): Adds a new tokenizer variant used by certain model families.
+- **PowerVR GPU Vulkan support** (#32400): Initial Vulkan backend support for Imagination PowerVR GPUs, expanding mobile hardware compatibility.
+- **F8_E4M3 native Metal support** (#33533): Direct hardware-accelerated 8-bit float on Apple Silicon, with lightning indexer (#33911), optimized dequantization (#33999), Flash Attention support (#34025, #33990), and sparse FA path (#33990).
+- **Sparse Flash Attention decode on CUDA** (#33682): Q8_0 K/V cache sparse flash attention, reducing memory bandwidth during decode.
+- **DFlash attention biases** (#34254): DFlash speculative decoding can now load and apply optional attention biases.
+- **rdma_cm for InfiniBand/iWARP** (#28494): RPC transport can now use RDMA Connection Manager for high-bandwidth networking.
+- **d2t draft-vocabulary trim for Qwen3.5 MTP** (#29143): Draft-to-target vocabulary trimming reduces memory and improves speculative decoding for Qwen3.5's multi-token prediction.
+- **ZenDNN Q4_0 quantization** (#32939): 4-bit quantization support on AMD's ZenDNN backend.
+- **IQ4_XS for Hexagon** (#34280): New quantization format available on Qualcomm's Hexagon DSP.
+- **Server RANK pooling rejection** (#30068): `/embeddings` endpoints now properly reject unsupported RANK pooling type with a clear error instead of silently returning wrong results.
+
+### Bug Fixes
+
+- **Adreno A7x 6x performance regression** (#34339): OpenCL copy kernels performed 64-bit division per element on Adreno 740, dropping Qwen3-4B Q4_0 decode from 11.9 to 1.8 t/s. Now unflattened once per work item; decode recovered to 11.2 t/s.
+- **OpenCL GLU gate/up overlap** (#34337): Fused q4_K gate/up GLU wrote over its own input when output buffer overlapped input, producing wrong results.
+- **argmax -1 on all-neg-inf rows** (#33974): Metal, CUDA, and WebGPU argmax returned -1 instead of a valid index when all logits were negative infinity.
+- **Detokenize int32 overflow** (#33802): Very long token sequences could overflow the 32-bit byte-length counter, corrupting output or crashing.
+- **qwen2vl RMS norm epsilon** (#34008): Model loader was not reading the RMS normalization epsilon, using an incorrect default that degraded output quality.
+- **RPC stale graph uid caching** (#34054): RPC client kept stale graph UIDs after a buffer was freed, causing graph misidentification.
+- **CUDA warp_reduce_sum for width != 32** (#34212): Integer warp reduction gave wrong results when warp width was not 32.
+- **Vulkan scalar FA narrow KV tiles** (#33779): Flash attention produced incorrect results with certain narrow key/value tile sizes.
+- **Vulkan ROUND precision** (#33528): `ROUND` returned wrong values for inputs just below 0.5 and for large odd integers.
+- **Vulkan AMD allreduce slowdown** (#34027): A sync_fd synchronization path caused major slowdowns on AMD GPUs.
+- **Vulkan rms_norm_mul_rope OOB read** (#33705): Fused kernel read past the end of the input buffer.
+- **Vulkan misaligned rope tensors** (#33234): RoPE and fused RoPE crashed or computed wrong values on misaligned tensors.
+- **Vulkan BDA on MoltenVK** (#33865): Buffer device address was enabled on MoltenVK which doesn't support it, causing crashes on macOS.
+- **CUDA rms_norm_mul_rope fusion reuse** (#34163): Fused kernel ran when the norm or mul tensor was reused by another op, producing wrong values.
+- **Metal NORM fusion reuse** (#34108): Norm fusion was applied when an intermediate tensor was read by multiple ops, corrupting shared results.
+- **Metal FA kv_rows buffer sizing** (#33887): Extra buffer for quantized KV flash attention was undersized, risking out-of-bounds reads.
+- **grovemoe routing** (#33071): Adjugate expert inputs and routing weights were computed incorrectly, causing wrong expert selection.
+- **qwen4exp MTP hidden normalization** (#33778): Hidden input was normalized over the wrong width, reducing quality.
+- **qwen4exp fused QKV** (#33853): Fused QKV path was broken for the qwen4exp architecture.
+- **Chatterbox heap overwrite** (#33812): Tensor readback in Chatterbox multimodal could overwrite heap memory.
+- **MiniCPM-V 4.7 image separators** (#32995): Image separator tokens placed at wrong positions.
+- **jinja value_compare** (#33884): Comparison operator was ignored for some value pairs, always returning true.
+- **Server template media marker** (#33933): Templates silently dropped media markers (images, etc.) from prompts.
+- **Server slot cleanup on failed decode** (#33777): Slots aborted by a failed decode kept stale prompts, causing follow-up errors.
+- **Server stop during model load** (#33901): A stop request received while a model was loading was silently dropped.
+- **Anthropic prompt caching normalization** (#33948): Single text blocks were not normalized, breaking the prompt cache.
+- **JSON schema oneOf/anyOf properties** (#33927): Shared root properties were lost when combining oneOf/anyOf schemas.
+- **qwen3-coder empty string param** (#33772): Chat parser crashed on empty string parameters.
+- **sycl convert_unary_nc overflow** (#33696): Range overflow with large ne01 dimensions in SYCL unary conversion.
+- **sycl GQA ratio rejection** (#33323): Flash attention accepted unsupported group-query attention ratios that produced wrong results.
+- **hex-conv2d fold path** (#33570): Fold computation was wrong when output had short rows (ow < 11).
+- **Hexagon qf32 miscompile** (#34016): Compiler misoptimized a branch in f32-to-f16 conversion.
+- **convert rope_freq_base** (#33451): rope_freq_base was missing from converted StableLM, Gemma, Gemma2 and Falcon models.
+- **DSpark anchor input perf** (#34357): Using `ggml_cont_1d` for DSpark anchor input hurt performance significantly; now uses a direct tensor.
+- **Vulkan RDNA3 MMQ bias** (#33651): cm1 MMQ magic bias was incorrect on RDNA3 with the RADV driver.
+
+### Capability Gaps
+
+- **`llama_model_n_layer_swa`** (new): Returns the number of sliding-window attention (SWA) layers in a model (`int32_t`, takes `const llama_model *`). **Not bound in `src/bindings.lisp`** — needs a `defcfun` added. Useful for introspecting models that mix SWA and full-attention layers (e.g., Mistral-family, Gemma 2). No other LLAMA_API functions were added or removed in this range.
+
+### Other / Internal
+
+- **Vulkan performance**: Dequant+transpose fast path for Q4_0 KV cache FA (#30738); round-robin split-K for sliding-window attention (#32585); BF16 support for ROPE, FILL, and fusions (#34028); partial last tile row in cm2 matmul (#34141); q8/q4 KV FA optimized for Intel Xe (#30641); dequantize-once-per-row mul_mat_vec on Mali (#33704); vision encoder on AMD RDNA3/4 (#33800); expert selection in topk_moe (#33170); IQ4_NL scalar MMQ (#31764); FA split_k and MLA optimizations (#33267); coopmat on Intel Alchemist (#32706); large tile for i-quant/K-quant matmul on GCN (#33784); fuse qwen4exp SIGMOID→SCALE→hc_post (#33710); strided F32 inputs for OUT_PROD (#33538); perf logger context reuse (#34256); RMS_NORM_MUL_ROPE write over norm input (#34092); LIGHTNING_INDEXER on devices without fp16 (#33937).
+- **CUDA performance**: Fuse Inkling 2 relative-position bias (#33726); fuse hyper-connection pre/post weights (#34052); loop_ctrl fusion write into cur (#34098); fuse GDN conv state and prologue chains (#33868); fuse SIGMOID→SCALE→DSV4_HC_POST (#33707); MMQ stream-k column tiles outermost (#32921); read Inkling 2 loop-controller inputs in place (#33925); skip slots with id -1 in MUL_MAT_ID/ADD_ID (#33618); speed up small im2col (#33791); few-row MMQ for F8_E4M3 (#33584); fusion overlap checks (#34089); F8_E4M3 lightning indexer (#33913); GDN prolog fusion on non-warp32 (CUDA/HIP, #34076).
+- **Metal performance**: Direct mul_mm for F16/BF16 src0 (#33917); skip FA F16 KV scratch on sparse path (#33978); skip FA F16 dequant scratch for non-quantized KV (#33915); F8_E4M3 lightning indexer (#33911); removed unused FA_TYPES macros (#33895).
+- **Hexagon**: Vectorize scale loads in dequantize (#34257); Inkling 2 optimizations (#34144); mixed quant types in fused MUL_MAT_NX (#33861); optimized Gated Delta Net fusion (#33831); FlashAttention optimizations (#33741); DSV4_HC_COMB support (#33565).
+- **OpenVINO**: Update to 2026.5.1 with GPU and NPU improvements, weight release on Windows, zero-point correction, device-routed MoE on NPU (#34374); CI fixes, NPU embeddings, GPU GDN and gemma-3 fixes (#34158).
+- **SYCL**: XMX enablement stages 1 and 2 (#32728, #32730); optimize NVFP4 decode (#32981); weight scales in MUL_MAT/MUL_MAT_ID (#33385); top_k mask (#33697); non-contiguous src0 in SCALE (#32784); DLL dependency check script (#32134); Windows CRLF conversion (#32457).
+- **HIP/ROCm**: DPP path for warp_prefix_inclusive_sum (#32867); tune Vega20 MMVQ-to-MMQ crossover (#33448); tune Q4_K/Q5_K MMVQ-to-MMQ on RDNA2 (#34209).
+- **OpenCL**: Improved decomposed FA and bin FA selection (#34148); GPU driver threads off slow CPU cores (#26437); ELU with Taylor series for Adreno (#34338); f16 fill (#33678).
+- **WebGPU**: Row strides in CUMSUM (#34005); Taylor series for ELU, XIELU, EXPM1 (#33867).
+- **ggml core**: Grow scheduler in place instead of recreating it (#34398) — avoids losing backend assignments; separate host weight copy per split (#33256); reuse view parents in-place in allocator (#34030); in-place op backend scheduling fix (#33716); skip zero-size reads in tensor_get_async (#33709); BF16 for DSV4 hc_pre/hc_post ops (#34062).
+- **ggml-cpu**: RVV dot products for F16 and F8_E4M3 (#33440); SVE q5_K 8x8 GEMV (#31736); round chunk size for MUL_MAT nrc=2 (#33541); gate RVV code with `__riscv_v` (#34094); f8_e4m3 implementation split (#33714, #33810); subnormal FP16 block scale conversion (#33694); inline-asm clobber fixes (#33689).
+- **ggml-hrx**: Transpile kernels to `.loomb` at build time (#33754).
+- **MOE cache**: Look up and fill cache within the graph (#33963); pipelined direct I/O reads (#33698); allow direct IO on macOS (#34038); don't re-fetch pinned experts (#33966); scripts support --ple and --shard (#34176).
+- **Model internals**: qwen4exp QSA selection through K/V row lists (#33007); qwen4exp PLE conv as conv_2d_dw_direct (#34164); qwen4exp MTP eh_proj as one matmul (#33702); qwen4exp control vectors (#33786); deepseek41 prompt processing optimization (#33578); Gemma 4 assistant attention heads for -sm tensor (#33659); early token crop in last layer for 5 architectures (#33734); untied lm_head for command-r/cohere2 (#33896); Kolibri renamed to Bienenelfe (#34301); lfm2 logits in embeddings mode (#34407); lfm3a gen codebook indexing (#34349).
+- **RPC**: Do not run custom ops on the server (#34302).
+- **Server**: Thin out old context checkpoints (#34101); notify download progress for router clients (#33835); clear aborted slot prompts (#33777).
+- **Jinja**: Empty and trailing-comma tuple literals (#34382); parse int filter strings like jinja2 (#33880); write floats as Python's str() (#33820).
+- **Converters**: Mage-VL base model support (#34077); rope_freq_base for StableLM/Gemma/Gemma2/Falcon (#33451); gguf-py allow copying empty arrays (#34095).
+- **Vendor updates**: BoringSSL 0.20261208.0 (#34162); cpp-httplib 0.70.0 (#33829).
+- **UI (Llama Chat)**: Settings dialog rework (#34000); MCP as built-in extension (#34091); tool permission modes (#33962); context gauge (#33964); model list with folded quants and dictation (#33753); Hugging Face sharing in every build (#34178); tools extension point (#34112); auto-compaction (#33898); image/audio/video/PDF @ mentions (#33146); numerous small fixes and cleanups (#34192, #34195, #34196, #34193, #34188, #34184, #34183, #34182, #33982, #33983, #33984, #33980, #33845, #33796, #33795, #33805, #33750, #33539, #34107).
+- **CI/Build/Docs**: Move cpu-x64-high-perf to devlab (#34295); fix HIP quality check report (#33653); remove macos-cpu x64 release job (#34402); Docker Llama MCP staging (#34143); Docker absolute paths (#33563); add contributor (#34021); fix CUDA-FEDORA.md typo (#33944); document HRX load reuse (#33766); add labels (#34223, #34120); MSVC build fix (#33811); remove agents CLAUDE.md (#34198); common: return freed state blobs on Apple (#34106).
